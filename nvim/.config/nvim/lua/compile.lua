@@ -37,18 +37,20 @@ local errorformats = {
 -- use { position = "vertical botright", size = 80 }.
 local window = { position = "botright", size = 8 }
 
+local max_lines = 10000
+local max_line_len = 10000
+
 local ns = api.nvim_create_namespace("compile")
 
 local state = {
 	cmd = nil,
 	cwd = nil,
 	efm = nil,
-	job = nil,
+	run = nil,
 	qf_id = nil,
-	-- Identifies the current run, so output from a killed job that is still
-	-- queued in vim.schedule doesn't end up in the new list.
-	token = nil,
 }
+
+local texts = {}
 
 local function open_window()
 	local win = api.nvim_get_current_win()
@@ -66,10 +68,10 @@ end
 -- empty string would make vim fall back to its own `||` formatting, so blank
 -- lines become a space.
 local function textfunc(info)
-	local items = vim.fn.getqflist({ id = info.id, items = 0 }).items
+	local list = texts[info.id]
 	local out = {}
 	for i = info.start_idx, info.end_idx do
-		local text = items[i].text
+		local text = list[i]
 		table.insert(out, text == "" and " " or text)
 	end
 	return out
@@ -81,7 +83,7 @@ end
 local function to_items(lines, efm)
 	local items = {}
 	for _, line in ipairs(lines) do
-		local item = vim.fn.getqflist({ lines = { line }, efm = efm }).items[1]
+		local item = line:find("%d") and vim.fn.getqflist({ lines = { line }, efm = efm }).items[1]
 		if not (item and item.valid == 1 and vim.fn.filereadable(vim.fn.bufname(item.bufnr)) == 1) then
 			item = { valid = 0 }
 		end
@@ -131,8 +133,8 @@ end
 -- Other lists (:grep, :make) keep the stock qf syntax, which we have to turn
 -- off for ours: it reads everything before a `|` as a file name, so our raw
 -- lines would come out as one long file name.
-local function paint(first)
-	local info = vim.fn.getqflist({ id = 0, qfbufnr = 0, items = 0 })
+local function paint(first, items)
+	local info = vim.fn.getqflist({ id = 0, qfbufnr = 0 })
 	local buf = info.qfbufnr
 	if buf == 0 or not api.nvim_buf_is_loaded(buf) then
 		return
@@ -147,11 +149,12 @@ local function paint(first)
 	vim.bo[buf].syntax = ""
 
 	first = first or 1
+	items = items or vim.fn.getqflist({ id = 0, items = 0 }).items
 	api.nvim_buf_clear_namespace(buf, ns, first - 1, -1)
 	local lines = api.nvim_buf_get_lines(buf, first - 1, -1, false)
 	for i, line in ipairs(lines) do
 		local row = first + i - 2
-		local item = info.items[row + 1]
+		local item = items[i]
 		if not item then
 			break
 		end
@@ -192,48 +195,59 @@ local function line_reader(on_lines)
 		end
 		local lines = vim.split(partial .. data, "\n", { plain = true })
 		partial = table.remove(lines)
+		if #partial > max_line_len then
+			table.insert(lines, partial)
+			partial = ""
+		end
 		if #lines > 0 then
 			on_lines(lines)
 		end
 	end
 end
 
+local function stop(run)
+	run.closed = true
+	vim.uv.kill(-run.pid, "sigterm")
+	vim.defer_fn(function()
+		if vim.uv.kill(-run.pid, 0) == 0 then
+			vim.uv.kill(-run.pid, "sigkill")
+		end
+	end, 1000)
+end
+
 local function run(cmd, cwd, efm)
-	if state.job then
-		state.job:kill("sigterm")
+	if state.run then
+		stop(state.run)
 	end
 
-	local token = {}
-	state.token = token
+	for old in pairs(texts) do
+		if vim.fn.getqflist({ id = old }).id ~= old then
+			texts[old] = nil
+		end
+	end
 
 	-- Create the list empty first: items passed in the same call get rendered
 	-- before the list's own textfunc applies, i.e. by the global one
 	-- (quicker.nvim), whose delayed extmarks then hit our lines.
 	vim.fn.setqflist({}, " ", { title = cmd, quickfixtextfunc = textfunc })
 	local id = vim.fn.getqflist({ id = 0 }).id
-	vim.fn.setqflist({}, "a", {
-		id = id,
-		items = {
-			meta(string.format('-*- mode: compilation; default-directory: "%s" -*-', vim.fn.fnamemodify(cwd, ":~"))),
-			meta("Compilation started at " .. os.date("%a %b %d %H:%M:%S")),
-			meta(""),
-			meta(cmd, "cmd"),
-		},
-	})
+	texts[id] = {}
 	state.qf_id = id
-	open_window()
-	paint()
 
 	local jumped = false
 	local start = vim.uv.hrtime()
 
 	local function add(items)
-		local before = vim.fn.getqflist({ id = id, size = 0 }).size
+		local list = texts[id]
+		local before = #list
+		for _, item in ipairs(items) do
+			list[#list + 1] = item.text
+		end
 		vim.fn.setqflist({}, "a", { id = id, items = items })
 		if not is_current_list(id) then
 			return
 		end
-		paint(before + 1)
+		paint(before + 1, items)
 
 		if not jumped then
 			for i, item in ipairs(items) do
@@ -249,22 +263,60 @@ local function run(cmd, cwd, efm)
 		end
 	end
 
-	local on_lines = vim.schedule_wrap(function(lines)
-		if state.token == token then
-			add(to_items(lines, efm))
-		end
-	end)
+	add({
+		meta(string.format('-*- mode: compilation; default-directory: "%s" -*-', vim.fn.fnamemodify(cwd, ":~"))),
+		meta("Compilation started at " .. os.date("%a %b %d %H:%M:%S")),
+		meta(""),
+		meta(cmd, "cmd"),
+	})
+	open_window()
+	paint()
 
-	state.job = vim.system({ vim.o.shell, vim.o.shellcmdflag, cmd }, {
-		cwd = cwd,
-		text = true,
-		stdout = line_reader(on_lines),
-		stderr = line_reader(on_lines),
-	}, vim.schedule_wrap(function(obj)
-		if state.token ~= token then
+	local r = { lines = {}, count = 0, dropped = 0, noted = false, pending = false, closed = false }
+
+	local function flush()
+		r.pending = false
+		if r.closed then
 			return
 		end
-		state.job = nil
+		local lines = r.lines
+		r.lines = {}
+		local items = #lines > 0 and to_items(lines, efm) or {}
+		if r.dropped > 0 and not r.noted then
+			r.noted = true
+			table.insert(items, meta(string.format("Output limit of %d lines reached, dropping the rest", max_lines), "fail"))
+		end
+		if #items > 0 then
+			add(items)
+		end
+	end
+
+	local function receive(lines)
+		for _, line in ipairs(lines) do
+			if r.count < max_lines then
+				r.count = r.count + 1
+				r.lines[#r.lines + 1] = line
+			else
+				r.dropped = r.dropped + 1
+			end
+		end
+		if not r.pending then
+			r.pending = true
+			vim.defer_fn(flush, 50)
+		end
+	end
+
+	local job = vim.system({ vim.o.shell, vim.o.shellcmdflag, cmd }, {
+		cwd = cwd,
+		detach = true,
+		stdout = line_reader(receive),
+		stderr = line_reader(receive),
+	}, vim.schedule_wrap(function(obj)
+		if state.run ~= r then
+			return
+		end
+		state.run = nil
+		flush()
 
 		local msg
 		if obj.signal ~= 0 then
@@ -275,15 +327,22 @@ local function run(cmd, cwd, efm)
 			msg = "Compilation exited abnormally with code " .. obj.code
 		end
 		local elapsed = (vim.uv.hrtime() - start) / 1e9
-		add({
-			meta(""),
+		local tail = { meta("") }
+		if r.dropped > 0 then
+			table.insert(tail, meta(string.format("%d more lines of output were dropped", r.dropped)))
+		end
+		table.insert(
+			tail,
 			meta(
 				string.format("%s at %s, duration %.2f s", msg, os.date("%a %b %d %H:%M:%S"), elapsed),
 				obj.code == 0 and "ok" or "fail"
-			),
-		})
+			)
+		)
+		add(tail)
 		vim.notify(msg)
 	end))
+	r.pid = job.pid
+	state.run = r
 end
 
 -- Expand %/# and their :p/:r/:h... modifiers like :! does. Not
@@ -343,9 +402,11 @@ function M.recompile()
 end
 
 function M.kill()
-	if state.job then
-		state.job:kill("sigterm")
+	if not state.run then
+		return false
 	end
+	stop(state.run)
+	return true
 end
 
 -- Add or replace per-filetype commands and errorformats, or move the window:
@@ -358,6 +419,7 @@ function M.setup(opts)
 	commands = vim.tbl_extend("force", commands, opts.commands or {})
 	errorformats = vim.tbl_extend("force", errorformats, opts.errorformats or {})
 	window = vim.tbl_extend("force", window, opts.window or {})
+	max_lines = opts.max_lines or max_lines
 end
 
 -- The quickfix buffer is refilled (and loses its colours) whenever the window
@@ -368,6 +430,14 @@ api.nvim_create_autocmd("BufWinEnter", {
 	callback = function(args)
 		if vim.bo[args.buf].buftype == "quickfix" then
 			vim.schedule(paint)
+		end
+	end,
+})
+api.nvim_create_autocmd("VimLeavePre", {
+	group = group,
+	callback = function()
+		if state.run then
+			vim.uv.kill(-state.run.pid, "sigkill")
 		end
 	end,
 })

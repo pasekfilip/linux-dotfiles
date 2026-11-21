@@ -70,6 +70,9 @@ end, { desc = "Recompile (or compile)" })
 set("n", "<leader>M", function()
 	require("compile").compile()
 end, { desc = "Compile (prompt for command)" })
+set("n", "<C-c>", function()
+	return require("compile").kill() and "" or "<C-c>"
+end, { expr = true, desc = "Kill compile job (or plain <C-c>)" })
 
 -- Copy Full File-Path
 set("n", "<leader>yp", function()
