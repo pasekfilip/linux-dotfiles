@@ -1,5 +1,8 @@
 return {
 	"mistweaverco/kulala.nvim",
+	-- v6+ downloads the closed-source Kulala-Core binary (license token required
+	-- since v6.32). v5.3.4 is the last release that is pure Lua + curl.
+	tag = "v5.3.4",
 	ft = { "http", "rest" },
 	opts = {
 		-- Scope every kulala keymap to http/rest buffers so the <leader>i prefix
@@ -47,23 +50,18 @@ return {
 		},
 		global_keymaps_prefix = "<leader>i",
 		kulala_keymaps_prefix = "",
-		-- Kulala's default in-window keymaps bind <C-h>/<C-l> to prev/next tab,
-		-- which shadows smart-splits' window navigation inside the kulala
-		-- view. Move tab switching to <S-Tab>/<Tab> so <C-h>/<C-l> stay free.
-		kulala_keymaps = {
-			["Previous tab"] = {
-				"<S-Tab>",
-				function()
-					require("kulala.ui").show_previous_tab()
-				end,
-				mode = { "n" },
-			},
-			["Next tab"] = {
-				"<Tab>",
-				function()
-					require("kulala.ui").show_next_tab()
-				end,
-				mode = { "n" },
+		-- Calm down .http highlighting: only the method, {{variables}} and
+		-- comments/titles get color; URLs, params and header values stay plain.
+		ui = {
+			syntax_hl = {
+				["@punctuation.bracket.kulala_http"] = "Number",
+				["@variable.kulala_http"] = "Number",
+				["@string.special.url.kulala_http"] = "Normal",
+				["@string.kulala_http"] = "Normal",
+				["@query_param.name.kulala_http"] = "Normal",
+				["@query_param.value.kulala_http"] = "Normal",
+				["@form_param_name.kulala_http"] = "Normal",
+				["@form_param_value.kulala_http"] = "Normal",
 			},
 		},
 	},
