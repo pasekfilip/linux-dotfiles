@@ -193,6 +193,9 @@ local function line_reader(on_lines)
 			partial = ""
 			return
 		end
+		-- A NUL byte turns a Lua string into a Blob on the Vimscript side,
+		-- which setqflist rejects (E976). Show it the way Vim does: ^@.
+		data = data:gsub("%z", "^@")
 		local lines = vim.split(partial .. data, "\n", { plain = true })
 		partial = table.remove(lines)
 		if #partial > max_line_len then
