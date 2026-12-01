@@ -40,6 +40,14 @@ return {
 	config = function()
 		local fzf = require("fzf-lua")
 
+		local function toggle_hidden_ignored(_, opts)
+			local o = vim.tbl_deep_extend("keep", { resume = true }, opts.__call_opts or {})
+			local new = not (opts.hidden and opts.no_ignore)
+			o.hidden = new
+			o.no_ignore = new
+			opts.__call_fn(o)
+		end
+
 		fzf.setup({
 			winopts = { preview = { hidden = true } },
 			files = { fd_opts = fd_opts },
@@ -48,7 +56,7 @@ return {
 				files = {
 					[1] = true,
 					["ctrl-q"] = { fn = fzf.actions.file_sel_to_qf, prefix = "select-all" },
-					["ctrl-h"] = { fn = fzf.actions.toggle_hidden, reuse = true },
+					["ctrl-h"] = { fn = toggle_hidden_ignored, reuse = true },
 				},
 			},
 		})
