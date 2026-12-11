@@ -14,6 +14,13 @@ vim.g.mapleader = " "
 vim.g.loaded_netrw = 1
 vim.g.loaded_netrwPlugin = 1
 
+-- nvim 0.14 deprecated vim.F.if_nil (removal in 0.15) in favour of vim.nonnil;
+-- plenary, alpha, fzf-lua, diffview, toggleterm, devicons still call it and
+-- trigger the warning. Point it straight at vim.nonnil until they catch up.
+if vim.nonnil then
+	vim.F.if_nil = vim.nonnil
+end
+
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
 if not (vim.uv or vim.loop).fs_stat(lazypath) then
 	local lazyrepo = "https://github.com/folke/lazy.nvim.git"
