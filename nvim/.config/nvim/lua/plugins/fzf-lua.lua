@@ -16,6 +16,16 @@ return {
     event = "VeryLazy",
 	keys = {
 		{ "<leader>ff", "<cmd>FzfLua files<cr>", desc = "Fuzzy find files in cwd" },
+		{
+			"<leader>ft",
+			function()
+				require("fzf-lua").grep({
+                        regex = [[\b(TODO|FIXME|BUG|HACK|XXX|WARN|PERF)\b]],
+                        rg_opts = rg_opts .. " -g '!*.md'",
+                    })
+			end,
+			desc = "Find TODO/FIXME/BUG comments",
+		},
 		{ "<leader>fr", "<cmd>FzfLua oldfiles<cr>", desc = "Fuzzy find recent files" },
 		{ "<leader>fb", "<cmd>FzfLua buffers<cr>", desc = "Find buffers" },
 		{ "<leader>fs", "<cmd>FzfLua live_grep<cr>", desc = "Find string in cwd" },
