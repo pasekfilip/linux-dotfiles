@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Aseprite (open file)
+Comment=Open .aseprite / .ase files in Aseprite
+Exec=/home/filip/.local/bin/aseprite %F
+Icon=steam_icon_431730
+Terminal=false
+MimeType=image/x-aseprite;
+NoDisplay=true
